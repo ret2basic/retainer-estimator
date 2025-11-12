@@ -49,7 +49,7 @@ class LineStat:
     content: str
 
 
-def run_git_diff(base_ref: str, head_ref: str) -> str:
+def run_git_diff(base_ref: str, head_ref: str, repo_path: str) -> str:
     """Return the unified diff between base and head."""
     try:
         result = subprocess.run(
@@ -58,6 +58,7 @@ def run_git_diff(base_ref: str, head_ref: str) -> str:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            cwd=repo_path,
         )
         return result.stdout
     except subprocess.CalledProcessError as exc:  # pragma: no cover
@@ -111,8 +112,8 @@ def iter_added_lines(diff_text: str) -> Iterable[LineStat]:
         yield LineStat(path=current_path, content=raw_line[1:])
 
 
-def collect_nsloc(base_ref: str, head_ref: str) -> tuple[int, list[LineStat]]:
-    diff_text = run_git_diff(base_ref, head_ref)
+def collect_nsloc(base_ref: str, head_ref: str, repo_path: str) -> tuple[int, list[LineStat]]:
+    diff_text = run_git_diff(base_ref, head_ref, repo_path)
     added_lines = list(iter_added_lines(diff_text))
     filtered = [
         line
@@ -154,6 +155,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--base", default="origin/main", help="Base ref to diff against.")
     parser.add_argument("--head", default="HEAD", help="Head ref to evaluate.")
     parser.add_argument(
+        "--repo",
+        default=".",
+        help="Path to the git repository to analyze.",
+    )
+    parser.add_argument(
         "--complexity",
         choices=["simple", "normal", "difficult", "llm"],
         default="normal",
@@ -166,7 +172,29 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    nsloc_count, counted_lines = collect_nsloc(args.base, args.head)
+    repo_path = os.path.abspath(args.repo)
+    if not os.path.isdir(repo_path):
+        print(f"Provided repo path is not a directory: {repo_path}", file=sys.stderr)
+        return 2
+
+    try:
+        rev_parse = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=repo_path,
+        )
+    except subprocess.CalledProcessError as exc:
+        print(f"Failed to access git repository at {repo_path}: {exc.stderr.strip()}", file=sys.stderr)
+        return exc.returncode
+
+    if rev_parse.stdout.strip() != "true":
+        print(f"Path is not inside a git repository: {repo_path}", file=sys.stderr)
+        return 2
+
+    nsloc_count, counted_lines = collect_nsloc(args.base, args.head, repo_path)
     estimated_days = nsloc_count / 250 if nsloc_count else 0.0
     estimated_days_ceiling = math.ceil(estimated_days)
 
@@ -182,6 +210,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("Re-run with --llm-response once you have the classification.")
             return 0
 
+    print(f"Repository path   : {repo_path}")
     print(f"Base ref          : {args.base}")
     print(f"Head ref          : {args.head}")
     print(f"Counted nSLOC     : {nsloc_count}")

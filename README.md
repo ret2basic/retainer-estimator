@@ -23,6 +23,31 @@ Defaults assume the current HEAD against `origin/main`:
 - On the PR page, open the **Commits** tab: copy the first commit SHA as `--base`, the last commit (or latest) as `--head`.
 - Locally, after `git fetch`, use `git rev-parse` to get the PR tip and `git merge-base` to identify the base shared with the main branch.
 
+#### When the PR branch is already merged
+If `origin/main` already contains the PR tip, diffing against the default base (`origin/main`) yields zero changes. To evaluate the PR anyway:
+
+```bash
+# 1. Make sure you have the PR tip locally (replace <pr_sha> if needed)
+git fetch origin pull/<pr_number>/head:pr-<pr_number>
+
+# 2. Identify the base automatically
+base=$(git merge-base origin/main <pr_sha>)
+
+# If the merge-base equals the PR tip, the branch has already been merged.
+# Grab the merge commit on main and select its non-PR parent as the base.
+if [ "$base" = "<pr_sha>" ]; then
+  merge_commit=$(git rev-list origin/main --merges --ancestry-path <pr_sha>..origin/main | head -n1)
+  base=$(git rev-list --max-count=1 --parents "$merge_commit" | awk '{print $2}')
+fi
+echo "Using base: $base"
+
+# 3. Run the estimator against that range
+/path/to/retainer-estimator/pr_nsloc_estimator.py \
+  --repo /path/to/repo \
+  --base "$base" \
+  --head <pr_sha>
+```
+
 ### Exclusions
 The estimator ignores:
 - Blank lines, comments, Markdown
